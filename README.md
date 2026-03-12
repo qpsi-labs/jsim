@@ -1,4 +1,4 @@
-# OFDM Jamming Simulation
+# Jamming Simulation
 
 Simple OFDM baseband link with Rayleigh multipath, AWGN, and three jammer models.
 
