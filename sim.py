@@ -19,18 +19,16 @@ import numpy as np
 def qpsk_mod(bits: np.ndarray) -> np.ndarray:
     bits = bits.reshape(-1, 2)
     # Gray mapping: 00->1+1j, 01->-1+1j, 11->-1-1j, 10->1-1j
-    mapping = np.array([1 + 1j, -1 + 1j, -1 - 1j, 1 - 1j]) / math.sqrt(2)
+    mapping = np.array([1 + 1j, -1 + 1j, 1 - 1j, -1 - 1j]) / math.sqrt(2)
     idx = bits[:, 0] * 2 + bits[:, 1]
     return mapping[idx]
 
 
 def qpsk_demod(symbols: np.ndarray) -> np.ndarray:
-    # Hard decision to nearest quadrant
+    # Hard decision to nearest quadrant (Gray mapping)
     bits = np.zeros((symbols.size, 2), dtype=np.int8)
-    bits[:, 0] = (np.real(symbols) < 0).astype(np.int8)
-    bits[:, 1] = (np.imag(symbols) < 0).astype(np.int8)
-    # Undo Gray mapping decision: see mapping in qpsk_mod
-    # The rule above already matches Gray mapping defined.
+    bits[:, 0] = (np.imag(symbols) < 0).astype(np.int8)
+    bits[:, 1] = (np.real(symbols) < 0).astype(np.int8)
     return bits.reshape(-1)
 
 
