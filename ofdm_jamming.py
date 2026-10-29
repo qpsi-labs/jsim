@@ -15,36 +15,8 @@ from typing import Tuple
 
 import numpy as np
 
-
-def qpsk_mod(bits: np.ndarray) -> np.ndarray:
-    bits = bits.reshape(-1, 2)
-    # Gray mapping: 00->1+1j, 01->-1+1j, 11->-1-1j, 10->1-1j
-    mapping = np.array([1 + 1j, -1 + 1j, 1 - 1j, -1 - 1j]) / math.sqrt(2)
-    idx = bits[:, 0] * 2 + bits[:, 1]
-    return mapping[idx]
-
-
-def qpsk_demod(symbols: np.ndarray) -> np.ndarray:
-    # Hard decision to nearest quadrant (Gray mapping)
-    bits = np.zeros((symbols.size, 2), dtype=np.int8)
-    bits[:, 0] = (np.imag(symbols) < 0).astype(np.int8)
-    bits[:, 1] = (np.real(symbols) < 0).astype(np.int8)
-    return bits.reshape(-1)
-
-
-def ofdm_mod(data_sc: np.ndarray, nfft: int, cp_len: int, sc_idx: np.ndarray) -> np.ndarray:
-    grid = np.zeros(nfft, dtype=np.complex64)
-    grid[sc_idx] = data_sc
-    time = np.fft.ifft(grid)
-    cp = time[-cp_len:]
-    return np.concatenate([cp, time])
-
-
-def ofdm_demod(rx: np.ndarray, nfft: int, cp_len: int, sc_idx: np.ndarray) -> np.ndarray:
-    time = rx[cp_len:cp_len + nfft]
-    grid = np.fft.fft(time)
-    return grid[sc_idx]
-
+from ofdm_mod_demod import qpsk_mod, qpsk_demod, ofdm_mod, ofdm_demod, add_awgn
+from channel_sim import mimo_channel, apply_mimo_channel
 
 @dataclass
 class SimParams:
@@ -75,84 +47,6 @@ def make_subcarriers(nfft: int, n_data: int) -> np.ndarray:
     return sc.astype(int)
 
 
-def rayleigh_channel(n_taps: int) -> np.ndarray:
-    taps = (np.random.randn(n_taps) + 1j * np.random.randn(n_taps)) / math.sqrt(2)
-    # Normalize average power to 1
-    taps = taps / np.linalg.norm(taps)
-    return taps
-
-
-def apply_channel(x: np.ndarray, h: np.ndarray) -> np.ndarray:
-    return np.convolve(x, h, mode="full")[: x.size]
-
-
-def add_awgn(x: np.ndarray, snr_db: float) -> np.ndarray:
-    sig_pow = np.mean(np.abs(x) ** 2)
-    snr = 10 ** (snr_db / 10.0)
-    noise_pow = sig_pow / snr
-    noise = (np.random.randn(*x.shape) + 1j * np.random.randn(*x.shape)) * math.sqrt(noise_pow / 2)
-    return x + noise
-
-
-def steering_vector(n_rx: int, d_lambda: float, aoa_deg: float) -> np.ndarray:
-    n = np.arange(n_rx, dtype=np.float32)
-    theta = math.radians(aoa_deg)
-    phase = -2 * math.pi * d_lambda * n * math.sin(theta)
-    return np.exp(1j * phase).astype(np.complex64)
-
-
-def mimo_channel(n_rx: int, n_tx: int, n_taps: int) -> np.ndarray:
-    h = np.zeros((n_rx, n_tx, n_taps), dtype=np.complex64)
-    for r in range(n_rx):
-        for t in range(n_tx):
-            h[r, t] = rayleigh_channel(n_taps).astype(np.complex64)
-    return h
-
-
-def apply_mimo_channel(x: np.ndarray, h: np.ndarray) -> np.ndarray:
-    n_rx, n_tx, _ = h.shape
-    y = np.zeros((n_rx, x.size), dtype=np.complex64)
-    for r in range(n_rx):
-        acc = np.zeros(x.size, dtype=np.complex64)
-        for t in range(n_tx):
-            acc += apply_channel(x, h[r, t])
-        y[r] = acc
-    return y
-
-
-def beamform_weights(x: np.ndarray, params: SimParams) -> np.ndarray:
-    # x shape: (n_rx, n_samples)
-    if params.n_rx <= 1 or params.beamform == "none":
-        w = np.zeros(params.n_rx, dtype=np.complex64)
-        w[0] = 1.0 + 0j
-        return w
-
-    a_sig = steering_vector(params.n_rx, params.array_d_lambda, params.aoa_sig_deg)
-    # Sample covariance
-    r = (x @ x.conj().T) / x.shape[1]
-    r = r + params.bf_diag_load * np.eye(params.n_rx, dtype=np.complex64)
-
-    if params.beamform == "mvdr":
-        r_inv = np.linalg.pinv(r)
-        denom = a_sig.conj().T @ r_inv @ a_sig
-        if np.abs(denom) < 1e-12:
-            return a_sig / (np.linalg.norm(a_sig) + 1e-12)
-        w = (r_inv @ a_sig) / denom
-        return w.astype(np.complex64)
-
-    if params.beamform == "blind":
-        # Null dominant interference subspace, keep signal steering.
-        eigvals, eigvecs = np.linalg.eigh(r)
-        u_j = eigvecs[:, -1]  # largest eigenvalue
-        proj = np.eye(params.n_rx, dtype=np.complex64) - np.outer(u_j, u_j.conj())
-        w = proj @ a_sig
-        denom = a_sig.conj().T @ w
-        if np.abs(denom) < 1e-12:
-            return a_sig / (np.linalg.norm(a_sig) + 1e-12)
-        w = w / denom
-        return w.astype(np.complex64)
-
-    raise ValueError(f"Unknown beamformer: {params.beamform}")
 
 
 def make_jammer(mode: str, n: int, sir_db: float, ref_power: float, nfft: int, cp_len: int,
